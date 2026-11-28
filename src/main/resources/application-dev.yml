@@ -1,0 +1,23 @@
+# Perfil "dev": PostgreSQL local en lugar de H2.
+#   1) docker compose -f docker-compose.dev.yml up -d
+#   2) mvn spring-boot:run -Dspring-boot.run.profiles=dev
+spring:
+  config:
+    activate:
+      on-profile: dev
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/usuarios}
+    driver-class-name: org.postgresql.Driver
+    username: ${DB_USERNAME:usuarios}
+    password: ${DB_PASSWORD:usuarios}
+  jpa:
+    hibernate:
+      ddl-auto: update          # crea/actualiza las tablas solo en desarrollo
+    show-sql: true
+  h2:
+    console:
+      enabled: false
+
+# CORS: frontends locales típicos (React/Vite)
+cors:
+  allowed-origins: "http://localhost:3000,http://localhost:5173"
