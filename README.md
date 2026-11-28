@@ -253,17 +253,6 @@ verificar en el historial del repositorio (`git log` o la pestaña *Commits*).
 | 6 | `ci:` pipeline CI/CD con Snyk y deploy (`.github/workflows/pipeline.yml`) | Kevin Carazas | IE1 · IE2 · IE3 · IE4 |
 | 7 | `docs:` README | Ambos | Todos |
 
-**Nicolás Tapia — servicio, calidad y orquestación.** Habilitó los endpoints de salud de los que
-dependen el HEALTHCHECK, Compose y la verificación post-deploy; escribió las pruebas de casos
-críticos (validaciones 400, salud, endpoints no expuestos) y diseñó la orquestación con 2 réplicas,
-límites de recursos, healthchecks y balanceador nginx.
-
-**Kevin Carazas — contenedor, seguridad y automatización.** Optimizó la imagen Docker y le agregó
-los metadatos de commit y versión; configuró Dependabot y construyó el pipeline de GitHub Actions:
-etapas encadenadas, análisis Snyk con bloqueo, publicación en GHCR y despliegue trazable.
-
-Los dos trabajos se integran en el pipeline: el job `deploy` (Kevin Carazas) levanta la orquestación
-de Compose (Nicolás Tapia) y la valida con los endpoints de salud (Nicolás Tapia).
 
 ---
 
@@ -271,17 +260,14 @@ de Compose (Nicolás Tapia) y la valida con los endpoints de salud (Nicolás Tap
 
 ### Reflexión — Nicolás Tapia
 
-Aprendí que un contenedor corriendo no significa un servicio sano, sin `/actuator/health` el
-healthcheck nunca habría pasado. Escribir pruebas de casos críticos me obligó a pensar cómo se rompe
-el servicio, y al orquestar con Compose entendí que escalar es definir réplicas, límites de recursos
-y un balanceador que solo envíe tráfico a instancias sanas.
+En esta etapa aprendí que un servicio puede estar arriba y aun así no saber qué le pasa por dentro.
+Al instrumentarlo con métricas de Prometheus y logs JSON con requestId, empecé a responder preguntas concretas: cuántas peticiones fallan, en qué endpoint y en qué pod.
+También me quedó claro que los detalles importan es el .snyk no funcionaba porque lo había guardado sin el punto.
+En Kubernetes, configurar probes, límites y un UID numérico me mostró que desplegar bien es mucho más que tener la imagen.
 
 ### Reflexión — Kevin Carazas
 
-Aprendí a reducir y asegurar la imagen con multi-stage y usuario sin privilegios, y que la seguridad
-debe ser automática y bloqueante, tambien que Dependabot y Snyk detienen el pipeline ante vulnerabilidades graves. Por ultimo,
-armar el pipeline me enseñó a encadenar etapas y desplegar la misma imagen probada, con trazabilidad
-por commit, lo más difícil fue ajustar los permisos y secretos de cada job.
+Pasar del despliegue simulado con Docker Compose a un cluster real en EKS me mostró que el pipeline no solo construye y prueba, sino que también debe conectarse a la nube con credenciales que tienen una fecha de vencimiento. Además, tiene que saber recuperarse cuando algo sale mal. Por eso decidí agregar un rollback automático y una verificación después del despliegue. Lo que más me ayudó fue entender las tres vías de cumplimiento como capas que se apoyan entre sí, SonarCloud revisa la calidad del código, la protección de ramas obliga a pasar por una solicitud de fusión con revisión, y la auditoría propia detecta secretos y vulnerabilidades antes de construir la imagen. Ver el pipeline en rojo por una llave incorrecta, con el despliegue saltado y el merge bloqueado, me convenció de que un gate solo vale si se demuestra que realmente frena. Lo más difícil fue ordenar los jobs y sus permisos para que nada llegara a producción sin aprobación.
 
 ---
 
