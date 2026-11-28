@@ -1,0 +1,20 @@
+# Compilación Maven (se genera en cada build, no se versiona)
+target/
+
+# IDEs
+.idea/
+.vscode/
+*.iml
+
+# Sistema operativo
+.DS_Store
+Thumbs.db
+
+# Manifiestos generados y secretos locales
+k8s/output/
+*.env
+.env*
+!.env.example
+
+# Reportes locales de la auditoría
+audit/reportes/
