@@ -9,12 +9,21 @@ updates:
       interval: "weekly"
     open-pull-requests-limit: 5
     labels: ["dependencies", "java"]
+    # EP3: sin saltos de versión mayor (Spring Boot 4, springdoc 3, cucumber 8)
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: "docker"
     directory: "/"
     schedule:
       interval: "weekly"
     labels: ["dependencies", "docker"]
+    # EP3: se mantiene Java 21 LTS en build y runtime
+    ignore:
+      - dependency-name: "eclipse-temurin"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "maven"   # la etiqueta incluye el JDK (…-temurin-21): no se actualiza sola
 
   - package-ecosystem: "docker-compose"
     directory: "/"

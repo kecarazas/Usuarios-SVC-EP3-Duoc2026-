@@ -22,7 +22,23 @@
         <springdoc.version>2.8.17</springdoc.version>
         <cucumber.version>7.18.1</cucumber.version>
         <logstash-logback.version>8.1</logstash-logback.version>
+        <!-- EP3 · IE5: SonarCloud (verifica ambos valores en sonarcloud.io → Information) -->
+        <sonar.organization>kecarazas</sonar.organization>
+        <sonar.projectKey>kecarazas_Usuarios-SVC-EP3-Duoc2026-</sonar.projectKey>
+        <sonar.host.url>https://sonarcloud.io</sonar.host.url>
+        <sonar.coverage.jacoco.xmlReportPaths>${project.build.directory}/site/jacoco/jacoco.xml</sonar.coverage.jacoco.xmlReportPaths>
+        <sonar.exclusions>**/static/**</sonar.exclusions>
     </properties>
+
+    <dependencyManagement>
+        <dependencies>
+            <dependency>
+                <groupId>org.apache.commons</groupId>
+                <artifactId>commons-lang3</artifactId>
+                <version>3.18.0</version>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
 
     <dependencies>
         <dependency>
@@ -99,6 +115,15 @@
     </dependencies>
 
     <build>
+        <pluginManagement>
+            <plugins>
+                <plugin>
+                    <groupId>org.sonarsource.scanner.maven</groupId>
+                    <artifactId>sonar-maven-plugin</artifactId>
+                    <version>5.9.0.7382</version>
+                </plugin>
+            </plugins>
+        </pluginManagement>
         <plugins>
             <plugin>
                 <groupId>org.springframework.boot</groupId>

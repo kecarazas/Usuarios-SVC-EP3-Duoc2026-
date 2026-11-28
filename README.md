@@ -1,6 +1,6 @@
-# Usuarios — Microservicio con pipeline CI/CD (EP2 DOY0101)
+# Usuarios — Microservicio con pipeline CI/CD (EP2 + EP3 DOY0101)
 
-![CI-CD](https://github.com/kecarazas/Usuarios-SVC-EP2-Duoc2026-/actions/workflows/pipeline.yml/badge.svg)
+![CI-CD](https://github.com/kecarazas/Usuarios-SVC-EP3-Duoc2026-/actions/workflows/pipeline.yml/badge.svg)
 
 Microservicio **Usuarios** del caso **caso10 — CargoClick** (logística / courier), con un
 pipeline CI/CD en **GitHub Actions** que construye, prueba, analiza la seguridad, despliega
@@ -12,8 +12,22 @@ y orquesta el servicio de forma automática y trazable.
 | Calidad | JUnit 5 + MockMvc · Cucumber (BDD) · JaCoCo (cobertura de líneas 100%, bloqueante) |
 | Seguridad | Dependabot · Snyk Open Source · Snyk Code · Snyk Container (bloqueante) |
 | Entrega | Docker multi-stage · GitHub Container Registry · Docker Compose (2 réplicas + nginx) |
+| Observabilidad (EP3) | Micrometer + Prometheus · Pushgateway · Grafana (dashboard como código) · logs JSON |
+| Nube (EP3) | AWS EKS · Amazon ECR · HPA · rollback automático |
+| Cumplimiento (EP3) | SonarCloud quality gate · branch protection · auditoría propia (gitleaks + snyk + políticas) |
 
 **Integrantes:** Nicolás Tapia · Kevin Carazas — ver [reparto del trabajo](#9-reparto-del-trabajo)
+
+---
+
+## EP3 en un minuto
+
+| Pregunta | Respuesta | Detalle |
+|---|---|---|
+| ¿Qué monitoreo y cómo se verifica? | Uso, errores 5xx, disponibilidad y logs de cada micro, con Prometheus + Grafana | [§11](#11-ep3--monitoreo-ie1) · [docs/06](docs/06_Observabilidad.md) |
+| ¿Dónde corre y quién lo desplegó? | AWS EKS, namespace `caso10`; lo despliega el job `deploy-eks` del pipeline | [§12](#12-ep3--kubernetes-en-la-nube-ie2) |
+| ¿Qué mide el dashboard y qué decide? | CPU/memoria, 5xx, cobertura y tiempo de deploy | [§13](#13-ep3--dashboard-ie3) · [docs/07](docs/07_Decisiones.md) |
+| ¿Qué frena el pipeline y dónde está la evidencia? | Pruebas, SonarCloud, auditoría, Snyk y aprobación de producción | [§14](#14-ep3--cumplimiento-ie5) · [§15](#15-ep3--freno-automático-ie6) |
 
 ---
 
@@ -268,3 +282,83 @@ Aprendí a reducir y asegurar la imagen con multi-stage y usuario sin privilegio
 debe ser automática y bloqueante, tambien que Dependabot y Snyk detienen el pipeline ante vulnerabilidades graves. Por ultimo,
 armar el pipeline me enseñó a encadenar etapas y desplegar la misma imagen probada, con trazabilidad
 por commit, lo más difícil fue ajustar los permisos y secretos de cada job.
+
+---
+
+## 11. EP3 — Monitoreo (IE1)
+
+Las cuatro señales se recolectan en todos los micros del caso (Prometheus descubre cualquier pod
+con la anotación `prometheus.io/scrape: "true"`):
+
+| Señal | Fuente | Dónde se ve |
+|---|---|---|
+| Uso | cAdvisor (CPU/memoria por contenedor) + `http_server_requests` | Grafana: "CPU por pod", "Memoria por pod", "Peticiones por segundo" |
+| Errores | `http_server_requests_seconds_count{status=~"5.."}` | Grafana: "Tasa de errores 5xx" · alerta `UsuariosSvcErrores5xxAltos` |
+| Disponibilidad | `up` + probes readiness/liveness | Grafana: "Réplicas respondiendo" · alerta `UsuariosSvcSinReplicas` |
+| Logs | JSON con `requestId` + `logback_events_total` | `kubectl logs -n caso10 -l app=usuarios-svc` · panel "Eventos por nivel" |
+
+Configuración versionada: [`application.yml`](src/main/resources/application.yml),
+[`logback-spring.xml`](src/main/resources/logback-spring.xml),
+[`monitoring/prometheus/`](monitoring/prometheus/). Guía completa en
+[docs/06_Observabilidad.md](docs/06_Observabilidad.md).
+
+## 12. EP3 — Kubernetes en la nube (IE2)
+
+- Manifiestos en [`k8s/`](k8s/) (namespace, deployment, service, HPA) y observabilidad en
+  [`monitoring/`](monitoring/) (Prometheus, Pushgateway, Grafana), **en el mismo cluster**.
+- El job `deploy-eks` publica la imagen en ECR, ejecuta `kubectl apply`, espera el rollout
+  y, si falla, hace `kubectl rollout undo` automáticamente. Nunca se aplica a mano.
+- Verificación post-deploy: `/actuator/health` UP, `/actuator/info` con el SHA del commit y
+  `/actuator/prometheus` respondiendo.
+
+## 13. EP3 — Dashboard (IE3)
+
+Dashboard como código: [`monitoring/grafana/dashboards/usuarios-svc.json`](monitoring/grafana/dashboards/usuarios-svc.json).
+
+| Métrica | Origen |
+|---|---|
+| CPU / memoria | cAdvisor (cgroup del contenedor) |
+| Errores registrados (5xx) | Micrometer en la app |
+| Cobertura de pruebas | JaCoCo → job `metricas` → Pushgateway |
+| Tiempo de despliegue | Duración del job `deploy-eks` → Pushgateway |
+
+Cómo se usan esos datos para decidir: [docs/07_Decisiones.md](docs/07_Decisiones.md).
+
+## 14. EP3 — Cumplimiento (IE5)
+
+| Política | Herramienta | Verificación |
+|---|---|---|
+| El código nuevo no baja la calidad ni agrega vulnerabilidades | SonarCloud (job `calidad`) | `sonar.qualitygate.wait=true`: si el Quality Gate queda rojo, el job falla |
+| Nada entra a `main` sin revisión y checks en verde | Branch protection en `main` | PR obligatorio + status checks requeridos (captura en `docs/evidencias/`) |
+| No hay secretos en el repo ni en el historial | gitleaks (`audit/audit.sh`, P1) | Job `auditoria` falla y publica `gitleaks.json` |
+| No hay dependencias con vulnerabilidades críticas no aceptadas | Snyk (`audit/audit.sh`, P2) + Snyk (job `security`) | Job `auditoria` / `security` falla |
+| Toda excepción de seguridad está justificada y vence | [`.snyk`](.snyk) (motivo + vencimiento 31-12-2026) | Snyk vuelve a frenar al vencer |
+| La imagen no corre como root y tiene HEALTHCHECK | `audit/audit.sh` (P3) + job `docker-build` | Job falla si no se cumple |
+| Los pods corren sin root, con límites y probes, sin `:latest` | `audit/audit.sh` (P4) | Job `auditoria` falla |
+| No se versionan llaves ni `.env` | `audit/audit.sh` (P5) | Job `auditoria` falla |
+| Producción solo con aprobación humana | Environment `produccion` con revisores | `deploy-eks` queda en *Waiting* hasta aprobar |
+
+## 15. EP3 — Freno automático (IE6)
+
+`docker-build` necesita `build-test`, `calidad` **y** `auditoria`; `security` necesita
+`docker-build`; los deploys necesitan `security`. Si un gate falla, todo lo posterior queda
+**skipped** y el PR no se puede fusionar.
+
+| Demostración | Rama | Qué falla | Evidencia |
+|---|---|---|---|
+| Secreto filtrado | `demo/freno-secreto` | `auditoria` (P1 gitleaks + P5 .pem) | `docs/evidencias/ie6-secreto-*.png` |
+| Dependencia con CVE crítico | `demo/freno-cve` | `auditoria` (P2) y `security` (Snyk) | `docs/evidencias/ie6-cve-*.png` |
+| Producción protegida | `main` | `deploy-eks` espera aprobación | `docs/evidencias/ie6-aprobacion.png` |
+
+Las ramas demo **no se fusionan**: el PR queda cerrado como evidencia.
+
+## 16. EP3 — Configuración en GitHub y AWS
+
+| Dónde | Nombre | Valor |
+|---|---|---|
+| Secrets → Actions | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` | AWS Academy → AWS Details (se renuevan en cada sesión del lab) |
+| Secrets → Actions | `SONAR_TOKEN` | sonarcloud.io → My Account → Security |
+| Secrets → Actions | `GRAFANA_ADMIN_PASSWORD` | Contraseña de admin de Grafana |
+| Variables → Actions | `EKS_CLUSTER_NAME` | Nombre del cluster EKS |
+| Environments | `produccion` | Required reviewers: los integrantes |
+| Branches | Regla para `main` | PR obligatorio + checks: build-test, calidad, auditoria, docker-build, security |
