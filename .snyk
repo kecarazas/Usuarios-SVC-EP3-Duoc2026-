@@ -191,4 +191,19 @@ ignore:
         reason: >
           jaxb-core 4.0.9 via hibernate-core 6.6 (Spring Boot 3.5.16). Snyk indica correccion solo via Spring Boot 4.x. La app no procesa XML de usuarios.
         expires: '2026-12-31T00:00:00.000Z'
+  # --- Spring Boot Actuator 3.5.16 ---
+  SNYK-JAVA-ORGSPRINGFRAMEWORKBOOT-22729029:
+    - '*':
+        reason: >
+          spring-boot-actuator-autoconfigure 3.5.16. Snyk indica correccion solo en
+          Spring Boot 4.0.0. Mitigacion: solo se exponen health, info y prometheus;
+          env, beans, heapdump y el resto siguen deshabilitados (test endpointsSensiblesNoExpuestos).
+        expires: '2026-12-31T00:00:00.000Z'
+  SNYK-JAVA-ORGSPRINGFRAMEWORKBOOT-22756767:
+    - '*':
+        reason: >
+          spring-boot-actuator-autoconfigure 3.5.16. Snyk indica correccion solo en
+          Spring Boot 4.0.0. Mitigacion: exposicion minima de endpoints de Actuator
+          y servicio solo accesible dentro del cluster (Service ClusterIP).
+        expires: '2026-12-31T00:00:00.000Z'
 patch: {}
