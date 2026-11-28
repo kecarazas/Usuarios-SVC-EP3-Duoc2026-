@@ -26,8 +26,9 @@ ENV GIT_SHA=${GIT_SHA} \
 
 WORKDIR /app
 
-# Usuario sin privilegios (no root).
-RUN addgroup -S app && adduser -S app -G app
+# Usuario sin privilegios (no root) con UID fijo 10001: Kubernetes lo exige
+# numérico para poder verificar runAsNonRoot (k8s/deployment.yaml).
+RUN addgroup -S -g 10001 app && adduser -S -u 10001 -G app app
 
 COPY --from=build --chown=app:app /app/target/*.jar app.jar
 

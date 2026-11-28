@@ -1,0 +1,7 @@
+# EP3 · IE2 — Namespace del caso (un namespace por caso; los micros del caso conviven aquí).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: caso10
+  labels:
+    app.kubernetes.io/part-of: caso10-cargoclick

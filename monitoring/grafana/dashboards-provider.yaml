@@ -1,0 +1,10 @@
+# Grafana carga como "dashboards como código" todos los JSON de esta carpeta.
+apiVersion: 1
+providers:
+  - name: caso10
+    folder: Caso10 CargoClick
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    options:
+      path: /etc/grafana/dashboards

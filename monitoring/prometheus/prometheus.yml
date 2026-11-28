@@ -1,0 +1,71 @@
+# EP3 · IE1 — Configuración de Prometheus (versionada; se monta como ConfigMap).
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  external_labels:
+    cluster: caso10-eks
+
+rule_files:
+  - /etc/prometheus/alertas.yml
+
+scrape_configs:
+  # Prometheus se monitorea a sí mismo.
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  # Todos los micros del caso: cualquier pod con la anotación
+  # prometheus.io/scrape: "true" se descubre solo (no hay que tocar este archivo
+  # al agregar otro microservicio).
+  - job_name: kubernetes-pods
+    kubernetes_sd_configs:
+      - role: pod
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_scrape]
+        action: keep
+        regex: "true"
+      - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_path]
+        action: replace
+        target_label: __metrics_path__
+        regex: (.+)
+      - source_labels: [__address__, __meta_kubernetes_pod_annotation_prometheus_io_port]
+        action: replace
+        regex: ([^:]+)(?::\d+)?;(\d+)
+        replacement: $1:$2
+        target_label: __address__
+      - source_labels: [__meta_kubernetes_namespace]
+        target_label: namespace
+      - source_labels: [__meta_kubernetes_pod_name]
+        target_label: pod
+      - source_labels: [__meta_kubernetes_pod_label_app]
+        target_label: app
+
+  # Uso de CPU y memoria por contenedor (cgroups), leído desde el kubelet de cada
+  # nodo a través del API server.
+  - job_name: kubernetes-cadvisor
+    scheme: https
+    tls_config:
+      ca_file: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+    authorization:
+      credentials_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+    kubernetes_sd_configs:
+      - role: node
+    relabel_configs:
+      - target_label: __address__
+        replacement: kubernetes.default.svc:443
+      - source_labels: [__meta_kubernetes_node_name]
+        regex: (.+)
+        target_label: __metrics_path__
+        replacement: /api/v1/nodes/$1/proxy/metrics/cadvisor
+    metric_relabel_configs:
+      # Solo nos interesan los namespaces del caso y del monitoreo.
+      - source_labels: [namespace]
+        regex: caso10|monitoring
+        action: keep
+
+  # Métricas del pipeline (cobertura, duración del deploy) que GitHub Actions
+  # empuja al Pushgateway. honor_labels conserva job="pipeline" tal como llega.
+  - job_name: pushgateway
+    honor_labels: true
+    static_configs:
+      - targets: ["pushgateway.monitoring.svc:9091"]

@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  EP3 · IE1 — Señal "logs"
+  - Perfil k8s (en el cluster): cada línea sale como JSON en stdout, con el
+    requestId que agrega RequestTraceFilter. Se consulta con
+    `kubectl logs -n caso10 -l app=usuarios-svc` y se puede filtrar con jq.
+  - Cualquier otro perfil (local, tests, Compose): formato de consola normal.
+  Además Micrometer cuenta los eventos de log por nivel
+  (logback_events_total{level="error"}) y Prometheus los recolecta.
+-->
+<configuration>
+  <include resource="org/springframework/boot/logging/logback/defaults.xml"/>
+  <include resource="org/springframework/boot/logging/logback/console-appender.xml"/>
+
+  <springProfile name="k8s">
+    <appender name="JSON" class="ch.qos.logback.core.ConsoleAppender">
+      <encoder class="net.logstash.logback.encoder.LogstashEncoder">
+        <customFields>{"service":"usuarios-svc","pod":"${POD_NAME:-local}","version":"${APP_VERSION:-local}"}</customFields>
+        <includeMdc>true</includeMdc>
+        <timeZone>UTC</timeZone>
+      </encoder>
+    </appender>
+    <root level="INFO">
+      <appender-ref ref="JSON"/>
+    </root>
+    <logger name="org.hibernate.SQL" level="WARN"/>
+  </springProfile>
+
+  <springProfile name="!k8s">
+    <root level="INFO">
+      <appender-ref ref="CONSOLE"/>
+    </root>
+  </springProfile>
+</configuration>
