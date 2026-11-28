@@ -1,6 +1,6 @@
 # Usuarios — Microservicio con pipeline CI/CD (EP2 + EP3 DOY0101)
 
-![CI-CD](https://github.com/kecarazas/Usuarios-SVC-EP3-Duoc2026-/actions/workflows/pipeline.yml/badge.svg)
+![CI-CD](https://github.com/kecarazas/Usuarios-SVC-EP2-Duoc2026-/actions/workflows/pipeline.yml/badge.svg)
 
 Microservicio **Usuarios** del caso **caso10 — CargoClick** (logística / courier), con un
 pipeline CI/CD en **GitHub Actions** que construye, prueba, analiza la seguridad, despliega
@@ -14,20 +14,9 @@ y orquesta el servicio de forma automática y trazable.
 | Entrega | Docker multi-stage · GitHub Container Registry · Docker Compose (2 réplicas + nginx) |
 | Observabilidad (EP3) | Micrometer + Prometheus · Pushgateway · Grafana (dashboard como código) · logs JSON |
 | Nube (EP3) | AWS EKS · Amazon ECR · HPA · rollback automático |
-| Cumplimiento (EP3) | SonarCloud quality gate · branch protection · auditoría propia (gitleaks + snyk + políticas) |
+| Cumplimiento (EP3) | SonarCloud quality gate · branch protection · auditoría propia (gitleaks + trivy) |
 
 **Integrantes:** Nicolás Tapia · Kevin Carazas — ver [reparto del trabajo](#9-reparto-del-trabajo)
-
----
-
-## EP3 en un minuto
-
-| Pregunta | Respuesta | Detalle |
-|---|---|---|
-| ¿Qué monitoreo y cómo se verifica? | Uso, errores 5xx, disponibilidad y logs de cada micro, con Prometheus + Grafana | [§11](#11-ep3--monitoreo-ie1) · [docs/06](docs/06_Observabilidad.md) |
-| ¿Dónde corre y quién lo desplegó? | AWS EKS, namespace `caso10`; lo despliega el job `deploy-eks` del pipeline | [§12](#12-ep3--kubernetes-en-la-nube-ie2) |
-| ¿Qué mide el dashboard y qué decide? | CPU/memoria, 5xx, cobertura y tiempo de deploy | [§13](#13-ep3--dashboard-ie3) · [docs/07](docs/07_Decisiones.md) |
-| ¿Qué frena el pipeline y dónde está la evidencia? | Pruebas, SonarCloud, auditoría, Snyk y aprobación de producción | [§14](#14-ep3--cumplimiento-ie5) · [§15](#15-ep3--freno-automático-ie6) |
 
 ---
 
@@ -45,9 +34,6 @@ una **H2 en memoria** (una base por microservicio, aislamiento de datos por domi
 | DELETE | `/api/usuarios/{id}` | Elimina un usuario |
 | GET | `/actuator/health` | Estado del servicio (usado por healthchecks y deploy) |
 | GET | `/actuator/info` | Versión y **commit** desplegado (trazabilidad) |
-
-Documentación interactiva: `/swagger-ui/index.html`, `/redoc.html`, `/v3/api-docs.yaml`.
-Más detalle en [`docs/`](docs/) (arquitectura, API, pruebas, diagramas C4).
 
 ### Cómo ejecutarlo
 
@@ -104,7 +90,6 @@ artefacto), no se reconstruye.
 | `-XX:MaxRAMPercentage=75` | La JVM respeta el límite de memoria del contenedor. |
 | `exec java …` | Java es PID 1 y recibe `SIGTERM` para apagarse limpio. |
 | Labels OCI `revision` / `version` | La imagen lleva el commit y versión que la generó. |
-| [`.dockerignore`](.dockerignore) | Excluye `target/`, `.git/`, `docs/`, etc. del contexto de build. |
 
 El job `docker-build` falla si la imagen corre como root o no tiene HEALTHCHECK, y muestra el
 tamaño final en el resumen de la ejecución.
@@ -253,6 +238,17 @@ verificar en el historial del repositorio (`git log` o la pestaña *Commits*).
 | 6 | `ci:` pipeline CI/CD con Snyk y deploy (`.github/workflows/pipeline.yml`) | Kevin Carazas | IE1 · IE2 · IE3 · IE4 |
 | 7 | `docs:` README | Ambos | Todos |
 
+**Nicolás Tapia — servicio, calidad y orquestación.** Habilitó los endpoints de salud de los que
+dependen el HEALTHCHECK, Compose y la verificación post-deploy; escribió las pruebas de casos
+críticos (validaciones 400, salud, endpoints no expuestos) y diseñó la orquestación con 2 réplicas,
+límites de recursos, healthchecks y balanceador nginx.
+
+**Kevin Carazas — contenedor, seguridad y automatización.** Optimizó la imagen Docker y le agregó
+los metadatos de commit y versión; configuró Dependabot y construyó el pipeline de GitHub Actions:
+etapas encadenadas, análisis Snyk con bloqueo, publicación en GHCR y despliegue trazable.
+
+Los dos trabajos se integran en el pipeline: el job `deploy` (Kevin Carazas) levanta la orquestación
+de Compose (Nicolás Tapia) y la valida con los endpoints de salud (Nicolás Tapia).
 
 ---
 
@@ -285,8 +281,7 @@ con la anotación `prometheus.io/scrape: "true"`):
 
 Configuración versionada: [`application.yml`](src/main/resources/application.yml),
 [`logback-spring.xml`](src/main/resources/logback-spring.xml),
-[`monitoring/prometheus/`](monitoring/prometheus/). Guía completa en
-[docs/06_Observabilidad.md](docs/06_Observabilidad.md).
+[`monitoring/prometheus/`](monitoring/prometheus/).
 
 ## 12. EP3 — Kubernetes en la nube (IE2)
 
@@ -308,17 +303,14 @@ Dashboard como código: [`monitoring/grafana/dashboards/usuarios-svc.json`](moni
 | Cobertura de pruebas | JaCoCo → job `metricas` → Pushgateway |
 | Tiempo de despliegue | Duración del job `deploy-eks` → Pushgateway |
 
-Cómo se usan esos datos para decidir: [docs/07_Decisiones.md](docs/07_Decisiones.md).
 
 ## 14. EP3 — Cumplimiento (IE5)
 
 | Política | Herramienta | Verificación |
 |---|---|---|
 | El código nuevo no baja la calidad ni agrega vulnerabilidades | SonarCloud (job `calidad`) | `sonar.qualitygate.wait=true`: si el Quality Gate queda rojo, el job falla |
-| Nada entra a `main` sin revisión y checks en verde | Branch protection en `main` | PR obligatorio + status checks requeridos (captura en `docs/evidencias/`) |
 | No hay secretos en el repo ni en el historial | gitleaks (`audit/audit.sh`, P1) | Job `auditoria` falla y publica `gitleaks.json` |
-| No hay dependencias con vulnerabilidades críticas no aceptadas | Snyk (`audit/audit.sh`, P2) + Snyk (job `security`) | Job `auditoria` / `security` falla |
-| Toda excepción de seguridad está justificada y vence | [`.snyk`](.snyk) (motivo + vencimiento 31-12-2026) | Snyk vuelve a frenar al vencer |
+| No hay dependencias con CVE críticos con parche | trivy (`audit/audit.sh`, P2) + Snyk (job `security`) | Job `auditoria` / `security` falla |
 | La imagen no corre como root y tiene HEALTHCHECK | `audit/audit.sh` (P3) + job `docker-build` | Job falla si no se cumple |
 | Los pods corren sin root, con límites y probes, sin `:latest` | `audit/audit.sh` (P4) | Job `auditoria` falla |
 | No se versionan llaves ni `.env` | `audit/audit.sh` (P5) | Job `auditoria` falla |
@@ -330,11 +322,11 @@ Cómo se usan esos datos para decidir: [docs/07_Decisiones.md](docs/07_Decisione
 `docker-build`; los deploys necesitan `security`. Si un gate falla, todo lo posterior queda
 **skipped** y el PR no se puede fusionar.
 
-| Demostración | Rama | Qué falla | Evidencia |
-|---|---|---|---|
-| Secreto filtrado | `demo/freno-secreto` | `auditoria` (P1 gitleaks + P5 .pem) | `docs/evidencias/ie6-secreto-*.png` |
-| Dependencia con CVE crítico | `demo/freno-cve` | `auditoria` (P2) y `security` (Snyk) | `docs/evidencias/ie6-cve-*.png` |
-| Producción protegida | `main` | `deploy-eks` espera aprobación | `docs/evidencias/ie6-aprobacion.png` |
+| Demostración | Rama | Qué falla |
+|---|---|---|
+| Secreto filtrado | `demo/freno-secreto` | `auditoria` (P1 gitleaks + P5 .pem) |
+| Dependencia con CVE crítico | `demo/freno-cve` | `auditoria` (P2 trivy) y `security` (Snyk) | 
+| Producción protegida | `main` | `deploy-eks` espera aprobación |
 
 Las ramas demo **no se fusionan**: el PR queda cerrado como evidencia.
 
@@ -348,3 +340,4 @@ Las ramas demo **no se fusionan**: el PR queda cerrado como evidencia.
 | Variables → Actions | `EKS_CLUSTER_NAME` | Nombre del cluster EKS |
 | Environments | `produccion` | Required reviewers: los integrantes |
 | Branches | Regla para `main` | PR obligatorio + checks: build-test, calidad, auditoria, docker-build, security |
+
