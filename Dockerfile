@@ -26,6 +26,9 @@ ENV GIT_SHA=${GIT_SHA} \
 
 WORKDIR /app
 
+# Parches de seguridad del sistema base (reduce los hallazgos de Trivy/Snyk Container).
+RUN apk --no-cache upgrade
+
 # Usuario sin privilegios (no root) con UID fijo 10001: Kubernetes lo exige
 # numérico para poder verificar runAsNonRoot (k8s/deployment.yaml).
 RUN addgroup -S -g 10001 app && adduser -S -u 10001 -G app app

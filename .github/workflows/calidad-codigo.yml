@@ -1,0 +1,243 @@
+# Calidad de código, pruebas avanzadas y análisis dinámico (EP3).
+# Es independiente de pipeline.yml: lo que falle aquí NO bloquea el despliegue.
+#
+#   Etapa 1 (bloqueante, en paralelo): Spotless · Checkstyle · PMD · SpotBugs
+#   Etapa 2: contratos + mutación (PIT)
+#   Etapa 3 (informativa): Trivy (imagen) · OWASP ZAP (DAST) · Gatling · JMeter
+#
+# Las etapas 2 y 3 llevan continue-on-error mientras se calibran sus umbrales; cuando
+# queden en verde, quita esa línea para volverlas bloqueantes.
+name: Calidad de código usuarios-svc
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: calidad-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  JAVA_VERSION: "21"
+
+jobs:
+  spotless:
+    name: Formato (Spotless)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+          cache: maven
+      - run: mvn -B -Pcalidad spotless:check
+
+  checkstyle:
+    name: Convenciones (Checkstyle)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+          cache: maven
+      - run: mvn -B -Pcalidad checkstyle:check
+      - name: Reporte
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reporte-checkstyle
+          path: target/checkstyle-result.xml
+          if-no-files-found: ignore
+
+  pmd:
+    name: Análisis estático (PMD)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+          cache: maven
+      - run: mvn -B -Pcalidad pmd:check
+      - name: Reporte
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reporte-pmd
+          path: target/pmd.xml
+          if-no-files-found: ignore
+
+  spotbugs:
+    name: Bugs potenciales (SpotBugs)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+          cache: maven
+      - run: mvn -B -Pcalidad test-compile spotbugs:check
+      - name: Reporte
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reporte-spotbugs
+          path: target/spotbugsXml.xml
+          if-no-files-found: ignore
+
+  contratos:
+    name: Tests de contrato (Spring Cloud Contract)
+    needs: [spotless, checkstyle, pmd, spotbugs]
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+          cache: maven
+      - run: mvn -B -Pcontrato test
+
+  mutacion:
+    name: Mutación (PIT)
+    needs: [spotless, checkstyle, pmd, spotbugs]
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+          cache: maven
+      - run: mvn -B -Pcalidad test-compile org.pitest:pitest-maven:mutationCoverage
+      - name: Reporte
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reporte-pit
+          path: target/pit-reports/
+          if-no-files-found: ignore
+
+  contenedor:
+    name: Imagen (Trivy)
+    needs: [contratos, mutacion]
+    if: always() && needs.spotless.result == 'success' && needs.checkstyle.result == 'success' && needs.pmd.result == 'success' && needs.spotbugs.result == 'success'
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - name: Construir imagen
+        run: docker build -t usuarios-svc:${{ github.sha }} .
+      # Fijada por SHA (v0.35.0, versión segura tras el incidente de marzo de 2026 en las
+      # etiquetas de trivy-action). Solo paquetes del SO: las librerías Java las cubre Snyk.
+      - name: Trivy
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1
+        with:
+          image-ref: usuarios-svc:${{ github.sha }}
+          format: table
+          vuln-type: os
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
+
+  dast:
+    name: DAST (OWASP ZAP)
+    needs: [contratos, mutacion]
+    if: always() && needs.spotless.result == 'success' && needs.checkstyle.result == 'success' && needs.pmd.result == 'success' && needs.spotbugs.result == 'success'
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+          cache: maven
+      - uses: ./.github/actions/levantar-app
+      # Fijada por SHA (v0.15.0). -i: los avisos informativos no hacen fallar el job.
+      - name: ZAP baseline
+        uses: zaproxy/action-baseline@de8ad967d3548d44ef623df22cf95c3b0baf8b25
+        with:
+          target: http://localhost:8080
+          cmd_options: "-i"
+          allow_issue_writing: false
+          fail_action: true
+
+  rendimiento-gatling:
+    name: Carga (Gatling)
+    needs: [contratos, mutacion]
+    if: always() && needs.spotless.result == 'success' && needs.checkstyle.result == 'success' && needs.pmd.result == 'success' && needs.spotbugs.result == 'success'
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+          cache: maven
+      - uses: ./.github/actions/levantar-app
+      - run: mvn -B -Pcarga gatling:test
+      - name: Reporte
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reporte-gatling
+          path: target/gatling/
+          if-no-files-found: ignore
+
+  rendimiento-jmeter:
+    name: Carga (JMeter)
+    needs: [contratos, mutacion]
+    if: always() && needs.spotless.result == 'success' && needs.checkstyle.result == 'success' && needs.pmd.result == 'success' && needs.spotbugs.result == 'success'
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    env:
+      JMETER_VERSION: "5.6.3"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+          cache: maven
+      - uses: ./.github/actions/levantar-app
+      - name: Descargar JMeter
+        run: |
+          curl -fsSL -o jmeter.tgz "https://archive.apache.org/dist/jmeter/binaries/apache-jmeter-${JMETER_VERSION}.tgz"
+          tar -xzf jmeter.tgz
+      - name: Ejecutar plan
+        run: |
+          mkdir -p target/jmeter
+          "apache-jmeter-${JMETER_VERSION}/bin/jmeter" -n -t src/test/jmeter/usuarios.jmx -l target/jmeter/results.jtl
+      # JMeter termina con código 0 aunque fallen las aserciones: se revisa el .jtl.
+      - name: Fallar si hubo requests fallidos
+        run: |
+          python3 - <<'PY'
+          import csv, sys
+          with open("target/jmeter/results.jtl", newline="") as f:
+              filas = list(csv.DictReader(f))
+          fallos = [r for r in filas if r["success"] != "true"]
+          print(f"{len(filas)} requests, {len(fallos)} fallidos")
+          sys.exit(1 if fallos else 0)
+          PY
+      - name: Resultados
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: resultados-jmeter
+          path: target/jmeter/results.jtl
+          if-no-files-found: ignore
