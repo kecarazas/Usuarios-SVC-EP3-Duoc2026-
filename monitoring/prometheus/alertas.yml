@@ -1,0 +1,48 @@
+# EP3 · IE1/IE4 — Reglas de alerta. Se ven en Prometheus → Alerts.
+# Cada alerta corresponde a una decisión documentada en docs/07_Decisiones.md.
+groups:
+  - name: usuarios-svc
+    rules:
+      - alert: UsuariosSvcSinReplicas
+        expr: (sum(up{app="usuarios-svc"}) or vector(0)) < 1
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "usuarios-svc no tiene ninguna réplica respondiendo"
+
+      - alert: UsuariosSvcErrores5xxAltos
+        expr: |
+          sum(rate(http_server_requests_seconds_count{application="usuarios-svc",uri!~"/actuator.*",status=~"5.."}[5m]))
+            / sum(rate(http_server_requests_seconds_count{application="usuarios-svc",uri!~"/actuator.*"}[5m])) > 0.05
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Más del 5% de las respuestas de usuarios-svc son 5xx"
+
+      - alert: UsuariosSvcCpuAlta
+        # 0.5 = límite de CPU del contenedor (k8s/deployment.yaml)
+        expr: sum by (pod) (rate(container_cpu_usage_seconds_total{namespace="caso10",container="usuarios-svc"}[5m])) / 0.5 > 0.8
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "El pod {{ $labels.pod }} usa más del 80% de su límite de CPU"
+
+      - alert: UsuariosSvcMemoriaAlta
+        # 536870912 = 512Mi, límite de memoria del contenedor
+        expr: sum by (pod) (container_memory_working_set_bytes{namespace="caso10",container="usuarios-svc"}) / 536870912 > 0.9
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "El pod {{ $labels.pod }} usa más del 90% de su límite de memoria"
+
+      - alert: UsuariosSvcErroresEnLogs
+        expr: sum(increase(logback_events_total{application="usuarios-svc",level="error"}[5m])) > 10
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "usuarios-svc registró más de 10 logs de nivel ERROR en 5 minutos"

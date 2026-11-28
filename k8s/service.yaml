@@ -1,0 +1,17 @@
+# EP3 · IE2 — Service interno. Para verlo desde tu PC:
+#   kubectl -n caso10 port-forward svc/usuarios-svc 8080:8080
+apiVersion: v1
+kind: Service
+metadata:
+  name: usuarios-svc
+  namespace: caso10
+  labels:
+    app: usuarios-svc
+spec:
+  type: ClusterIP
+  selector:
+    app: usuarios-svc
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http

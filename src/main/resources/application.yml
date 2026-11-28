@@ -26,16 +26,26 @@ springdoc:
     path: /swagger-ui.html
 
 # Endpoints de salud usados por HEALTHCHECK (Dockerfile), docker-compose y el
-# job de deploy del pipeline. Solo se expone "health" e "info" (mínimo privilegio).
+# job de deploy del pipeline.
+# EP3 · IE1: se agrega "prometheus" (métricas para scraping). El resto de
+# endpoints (env, beans, heapdump...) sigue sin exponerse (mínimo privilegio).
 management:
   endpoints:
     web:
       exposure:
-        include: health,info
+        include: health,info,prometheus
   endpoint:
     health:
       probes:
         enabled: true
+  metrics:
+    # Etiqueta común en todas las métricas: permite filtrar por micro en Grafana.
+    tags:
+      application: ${spring.application.name}
+    distribution:
+      # Histograma de latencia HTTP (para percentiles p95/p99 en el dashboard).
+      percentiles-histogram:
+        http.server.requests: true
   info:
     env:
       enabled: true
@@ -45,3 +55,9 @@ info:
     name: usuarios-svc
     version: ${APP_VERSION:local}
     commit: ${GIT_SHA:local}
+
+# EP3 · Inyección de fallas (FallasController). Apagado por defecto; el
+# Deployment de k8s lo enciende con APP_FALLAS_ENABLED=true para la demo.
+app:
+  fallas:
+    enabled: false

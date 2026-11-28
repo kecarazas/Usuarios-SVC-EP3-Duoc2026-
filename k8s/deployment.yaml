@@ -1,0 +1,95 @@
+# EP3 · IE2 — Deployment de usuarios-svc en EKS.
+# ${IMAGE}, ${APP_VERSION} y ${GIT_SHA} los reemplaza k8s/render.sh en el pipeline
+# (job deploy-eks): la imagen es la misma que se probó y escaneó en EP2.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: usuarios-svc
+  namespace: caso10
+  labels:
+    app: usuarios-svc
+spec:
+  # Sin "replicas": las maneja el HPA (k8s/hpa.yaml, mínimo 2). Si se fijaran aquí,
+  # cada deploy pisaría lo que el HPA haya escalado.
+  revisionHistoryLimit: 5          # permite "kubectl rollout undo" a versiones previas
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0            # nunca baja de 2 réplicas sanas durante el deploy
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app: usuarios-svc
+  template:
+    metadata:
+      labels:
+        app: usuarios-svc
+        version: "${APP_VERSION}"
+      annotations:
+        # IE1 — Prometheus descubre el pod por estas anotaciones.
+        prometheus.io/scrape: "true"
+        prometheus.io/path: /actuator/prometheus
+        prometheus.io/port: "8080"
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: usuarios-svc
+          image: ${IMAGE}
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: SPRING_PROFILES_ACTIVE
+              value: k8s                     # activa logs JSON (logback-spring.xml)
+            - name: APP_VERSION
+              value: "${APP_VERSION}"
+            - name: GIT_SHA
+              value: "${GIT_SHA}"
+            - name: APP_FALLAS_ENABLED
+              value: "true"                  # demo IE4/IE6: permite provocar 5xx
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+          resources:
+            requests:
+              cpu: 250m
+              memory: 256Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          startupProbe:                      # da hasta 150 s para que arranque la JVM
+            httpGet:
+              path: /actuator/health/liveness
+              port: http
+            periodSeconds: 5
+            failureThreshold: 30
+          readinessProbe:                    # disponibilidad: solo recibe tráfico si está lista
+            httpGet:
+              path: /actuator/health/readiness
+              port: http
+            periodSeconds: 10
+            failureThreshold: 3
+          livenessProbe:                     # si se cuelga, Kubernetes la reinicia
+            httpGet:
+              path: /actuator/health/liveness
+              port: http
+            periodSeconds: 15
+            failureThreshold: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp                # Tomcat necesita /tmp escribible
+      volumes:
+        - name: tmp
+          emptyDir: {}

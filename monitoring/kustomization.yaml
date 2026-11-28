@@ -1,0 +1,32 @@
+# EP3 · IE2 — Toda la observabilidad se aplica con:  kubectl apply -k monitoring/
+# (lo hace el pipeline). Los ConfigMaps se generan desde los archivos versionados;
+# si cambia un archivo, cambia el hash del nombre y el pod se reinicia solo.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - namespace.yaml
+  - prometheus/rbac.yaml
+  - prometheus/deployment.yaml
+  - prometheus/service.yaml
+  - pushgateway/pushgateway.yaml
+  - grafana/grafana.yaml
+
+configMapGenerator:
+  - name: prometheus-config
+    namespace: monitoring
+    files:
+      - prometheus/prometheus.yml
+      - prometheus/alertas.yml
+  - name: grafana-datasources
+    namespace: monitoring
+    files:
+      - grafana/datasources.yaml
+  - name: grafana-dashboards-provider
+    namespace: monitoring
+    files:
+      - grafana/dashboards-provider.yaml
+  - name: grafana-dashboards
+    namespace: monitoring
+    files:
+      - grafana/dashboards/usuarios-svc.json

@@ -1,0 +1,21 @@
+# EP3 · IE2 — Autoescalado por CPU (2 a 5 réplicas). Requiere metrics-server,
+# que el pipeline instala si el cluster no lo tiene.
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: usuarios-svc
+  namespace: caso10
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: usuarios-svc
+  minReplicas: 2
+  maxReplicas: 5
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70
