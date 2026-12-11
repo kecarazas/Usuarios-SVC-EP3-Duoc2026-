@@ -15,7 +15,7 @@ name: CI-CD usuarios-svc
 
 on:
   push:
-    branches: [main]
+    branches: [main, develop]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -60,6 +60,9 @@ jobs:
       - name: Pruebas unitarias, BDD y cobertura
         run: mvn -B verify
 
+      - name: Pruebas unitarias en contenedor
+        run: docker build --target test .
+        
       - name: Resumen de cobertura
         id: cobertura
         if: always()
@@ -647,3 +650,28 @@ jobs:
             cat metricas.txt
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+
+  publicar-dockerhub:
+    name: "Publicar en Docker Hub"
+    needs: [docker-build, security]
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop')
+    runs-on: ubuntu-latest
+    env:
+      IMAGE_TAG: ${{ needs.docker-build.outputs.tag }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: imagen-docker
+          path: ${{ runner.temp }}
+      - run: docker load -i "${{ runner.temp }}/imagen.tar"
+      - name: Publicar
+        env:
+          DH_USER: ${{ secrets.DOCKERHUB_USERNAME }}
+          DH_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          echo "$DH_TOKEN" | docker login -u "$DH_USER" --password-stdin
+          RAMA="${GITHUB_REF_NAME//\//-}"
+          for T in "$IMAGE_TAG" "$RAMA"; do
+            docker tag "usuarios-svc:$IMAGE_TAG" "$DH_USER/usuarios-svc:$T"
+            docker push "$DH_USER/usuarios-svc:$T"
+          done

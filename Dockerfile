@@ -7,8 +7,12 @@ WORKDIR /app
 COPY pom.xml ./
 RUN --mount=type=cache,target=/root/.m2 mvn -B -q dependency:go-offline
 COPY src ./src
-# Los tests se ejecutan en el job "build-test" del pipeline; aquí solo se empaqueta.
+# Aquí solo se empaqueta; las pruebas corren en la etapa "test" y en el job "build-test".
 RUN --mount=type=cache,target=/root/.m2 mvn -B -q package -DskipTests
+
+# ---- Etapa de pruebas (solo se ejecuta con --target test) ----
+FROM build AS test
+RUN --mount=type=cache,target=/root/.m2 mvn -B verify
 
 # ---- Etapa 2: ejecución ----
 FROM eclipse-temurin:21-jre-alpine
