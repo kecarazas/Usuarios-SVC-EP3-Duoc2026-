@@ -47,7 +47,7 @@ jobs:
     outputs:
       cobertura: ${{ steps.cobertura.outputs.porcentaje }}   # EP3 · IE3
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: actions/setup-java@v4
         with:
@@ -97,7 +97,7 @@ jobs:
     needs: build-test
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0          # Sonar necesita el historial para el "código nuevo"
 
@@ -144,7 +144,7 @@ jobs:
       GITLEAKS_VERSION: "8.30.1"
       SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0          # gitleaks revisa TODO el historial, no solo el último commit
 
@@ -188,7 +188,7 @@ jobs:
       tag: ${{ steps.meta.outputs.tag }}
       version: ${{ steps.meta.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # Trazabilidad: la imagen se etiqueta con el SHA corto del commit y con
       # una versión semántica v1.0.<número de ejecución>.
@@ -253,7 +253,7 @@ jobs:
     env:
       SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Verificar que existe SNYK_TOKEN
         run: |
@@ -351,7 +351,7 @@ jobs:
       IMAGE_TAG: ${{ needs.docker-build.outputs.tag }}
       APP_VERSION: ${{ needs.docker-build.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: actions/download-artifact@v4
         with:
@@ -469,7 +469,7 @@ jobs:
       - name: Marcar inicio del deploy
         run: echo "DEPLOY_INICIO=$(date +%s)" >> "$GITHUB_ENV"
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: actions/download-artifact@v4
         with:
