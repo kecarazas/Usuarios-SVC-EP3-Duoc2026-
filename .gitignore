@@ -38,3 +38,4 @@ app.log
 jmeter.tgz
 apache-jmeter-*/
 dependency-reduced-pom.xml
+audit/reportes/
