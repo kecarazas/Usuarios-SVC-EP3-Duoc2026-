@@ -1,0 +1,19 @@
+name: Levantar la app
+description: Empaqueta el jar, lo arranca en segundo plano (H2 en memoria) y espera a que /actuator/health responda UP.
+runs:
+  using: composite
+  steps:
+    - name: Empaquetar
+      shell: bash
+      run: mvn -B -q package -DskipTests
+    - name: Arrancar y esperar health
+      shell: bash
+      run: |
+        nohup java -jar target/usuarios-svc-*.jar > app.log 2>&1 &
+        for i in $(seq 1 60); do
+          if curl -fsS http://localhost:8080/actuator/health | grep -q '"status":"UP"'; then
+            echo "App lista tras ${i}s"; exit 0
+          fi
+          sleep 1
+        done
+        echo "La app no levantó en 60s"; cat app.log; exit 1

@@ -1,0 +1,23 @@
+# Base de datos local para el perfil "dev" (no se usa en el pipeline ni en Kubernetes).
+#   docker compose -f docker-compose.dev.yml up -d
+#   mvn spring-boot:run -Dspring-boot.run.profiles=dev
+#   docker compose -f docker-compose.dev.yml down -v     # borra los datos
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: usuarios
+      POSTGRES_USER: usuarios
+      POSTGRES_PASSWORD: usuarios
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U usuarios -d usuarios"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    volumes:
+      - usuarios-pgdata:/var/lib/postgresql/data
+
+volumes:
+  usuarios-pgdata:

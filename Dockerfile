@@ -7,8 +7,12 @@ WORKDIR /app
 COPY pom.xml ./
 RUN --mount=type=cache,target=/root/.m2 mvn -B -q dependency:go-offline
 COPY src ./src
-# Los tests se ejecutan en el job "build-test" del pipeline; aquí solo se empaqueta.
+# Aquí solo se empaqueta; las pruebas corren en la etapa "test" y en el job "build-test".
 RUN --mount=type=cache,target=/root/.m2 mvn -B -q package -DskipTests
+
+# ---- Etapa de pruebas (solo se ejecuta con --target test) ----
+FROM build AS test
+RUN --mount=type=cache,target=/root/.m2 mvn -B verify
 
 # ---- Etapa 2: ejecución ----
 FROM eclipse-temurin:21-jre-alpine
@@ -25,6 +29,9 @@ ENV GIT_SHA=${GIT_SHA} \
     JAVA_OPTS="-XX:MaxRAMPercentage=75.0 -XX:+UseContainerSupport -XX:+ExitOnOutOfMemoryError"
 
 WORKDIR /app
+
+# Parches de seguridad del sistema base (reduce los hallazgos de Trivy/Snyk Container).
+RUN apk --no-cache upgrade
 
 # Usuario sin privilegios (no root) con UID fijo 10001: Kubernetes lo exige
 # numérico para poder verificar runAsNonRoot (k8s/deployment.yaml).

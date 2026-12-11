@@ -1,17 +1,21 @@
 # =============================================================================
-# Pipeline CI/CD — usuarios-svc (EP2 DOY0101)
+# Pipeline CI/CD — usuarios-svc (EP2 + EP3 DOY0101)
 #
-#   build-test ──► docker-build ──► security ──► deploy (solo main)
-#      IE2             IE1            IE3          IE4 + IE5
+#   EP2:  build-test ──► docker-build ──► security ──► deploy (Compose simulado)
+#   EP3:           ├─► calidad (SonarCloud) ─┤                       │
+#                  └─► auditoria ────────────┘                       ▼
+#                                         deploy-eks (entorno "produccion",
+#                                         requiere aprobación) ──► metricas
 #
-# Cada etapa depende de la anterior: si una prueba o el análisis de seguridad
-# falla, el pipeline se detiene y NO se despliega.
+# Gates secuenciales (IE6): docker-build espera a build-test, calidad Y
+# auditoria. Si cualquiera falla, todo lo que viene después queda "skipped":
+# no se construye imagen, no se escanea, no se despliega.
 # =============================================================================
 name: CI-CD usuarios-svc
 
 on:
   push:
-    branches: [main]
+    branches: [main, develop]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -28,6 +32,10 @@ permissions:
 env:
   IMAGE_NAME: usuarios-svc
   JAVA_VERSION: "21"
+  # EP3 · IE2 — Kubernetes en la nube (AWS EKS)
+  AWS_REGION: us-east-1
+  ECR_REPOSITORY: usuarios-svc
+  K8S_NAMESPACE: caso10
 
 jobs:
   # ---------------------------------------------------------------------------
@@ -36,6 +44,8 @@ jobs:
   build-test:
     name: "IE2 · Build y pruebas"
     runs-on: ubuntu-latest
+    outputs:
+      cobertura: ${{ steps.cobertura.outputs.porcentaje }}   # EP3 · IE3
     steps:
       - uses: actions/checkout@v4
 
@@ -50,12 +60,18 @@ jobs:
       - name: Pruebas unitarias, BDD y cobertura
         run: mvn -B verify
 
+      - name: Pruebas unitarias en contenedor
+        run: docker build --target test .
+        
       - name: Resumen de cobertura
+        id: cobertura
         if: always()
         run: |
           CSV=target/site/jacoco/jacoco.csv
           if [ -f "$CSV" ]; then
             awk -F, 'NR>1 {m+=$8; c+=$9} END {printf "### Cobertura de líneas (JaCoCo): %.1f%% (%d/%d)\n", (c*100)/(m+c), c, m+c}' "$CSV" >> "$GITHUB_STEP_SUMMARY"
+            # EP3 · IE3: el mismo valor sale como output para enviarlo al Pushgateway.
+            awk -F, 'NR>1 {m+=$8; c+=$9} END {printf "porcentaje=%.1f\n", (c*100)/(m+c)}' "$CSV" >> "$GITHUB_OUTPUT"
           fi
           echo "### Pruebas" >> "$GITHUB_STEP_SUMMARY"
           grep -h "Tests run" target/surefire-reports/*.txt | sed 's/^/- /' >> "$GITHUB_STEP_SUMMARY" || true
@@ -71,11 +87,102 @@ jobs:
           retention-days: 30
 
   # ---------------------------------------------------------------------------
+  # EP3 · IE5 — Quality gate de SonarCloud (bloqueante)
+  #   sonar.qualitygate.wait=true hace que Maven falle si el Quality Gate de
+  #   SonarCloud queda en rojo (bugs, vulnerabilidades, hotspots, cobertura y
+  #   duplicación del código nuevo).
+  # ---------------------------------------------------------------------------
+  calidad:
+    name: "EP3 · Quality gate (SonarCloud)"
+    needs: build-test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0          # Sonar necesita el historial para el "código nuevo"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+          cache: maven
+
+      - name: Caché de SonarCloud
+        uses: actions/cache@v4
+        with:
+          path: ~/.sonar/cache
+          key: ${{ runner.os }}-sonar
+
+      - name: Verificar que existe SONAR_TOKEN
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        run: |
+          if [ -z "$SONAR_TOKEN" ]; then
+            echo "::error::Falta el secret SONAR_TOKEN. Sin quality gate no se despliega."
+            exit 1
+          fi
+
+      - name: Análisis SonarCloud + espera del Quality Gate
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mvn -B verify org.sonarsource.scanner.maven:sonar-maven-plugin:sonar \
+            -Dsonar.qualitygate.wait=true \
+            -Dsonar.qualitygate.timeout=300
+
+  # ---------------------------------------------------------------------------
+  # EP3 · IE5 — Auditoría propia (audit/audit.sh)
+  #   Falla ante secretos (gitleaks), vulnerabilidades críticas (snyk) o políticas de
+  #   Dockerfile / Kubernetes incumplidas. Corre en cada push y PR.
+  # ---------------------------------------------------------------------------
+  auditoria:
+    name: "EP3 · Auditoría (secretos, CVE, políticas)"
+    needs: build-test
+    runs-on: ubuntu-latest
+    env:
+      GITLEAKS_VERSION: "8.30.1"
+      SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0          # gitleaks revisa TODO el historial, no solo el último commit
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+          cache: maven
+
+      - name: Instalar gitleaks (versión fija) y Snyk CLI
+        run: |
+          set -euo pipefail
+          [ -n "$SNYK_TOKEN" ] || { echo "::error::Falta el secret SNYK_TOKEN"; exit 1; }
+          curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
+            | sudo tar -xz -C /usr/local/bin gitleaks
+          npm install -g snyk
+          gitleaks version
+          snyk --version
+
+      - name: Ejecutar auditoría
+        run: bash audit/audit.sh
+
+      - name: Guardar reportes de auditoría
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reportes-auditoria-${{ github.sha }}
+          path: audit/reportes/
+          if-no-files-found: ignore
+          retention-days: 30
+
+  # ---------------------------------------------------------------------------
   # IE1 — Construcción de la imagen optimizada
   # ---------------------------------------------------------------------------
   docker-build:
     name: "IE1 · Build imagen Docker"
-    needs: build-test
+    # EP3 · IE6: nada se construye sin pruebas, quality gate y auditoría en verde.
+    needs: [build-test, calidad, auditoria]
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.meta.outputs.tag }}
@@ -337,3 +444,234 @@ jobs:
       - name: Bajar entorno simulado
         if: always()
         run: docker compose down
+
+  # ---------------------------------------------------------------------------
+  # EP3 · IE2 — Despliegue en Kubernetes (AWS EKS) desde el pipeline
+  #   Corre después del deploy simulado de EP2 (que sirve como smoke test).
+  #   Despliega la observabilidad (monitoring/) y la app (k8s/) en el mismo
+  #   cluster. Si el rollout falla, vuelve solo a la versión anterior.
+  # ---------------------------------------------------------------------------
+  deploy-eks:
+    name: "EP3 · Deploy a EKS"
+    needs: [docker-build, deploy]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    # EP3 · IE6: entorno protegido. En Settings → Environments → produccion se
+    # configuran revisores obligatorios: el job espera una aprobación humana.
+    environment:
+      name: produccion
+    outputs:
+      duracion: ${{ steps.fin.outputs.duracion }}
+    env:
+      IMAGE_TAG: ${{ needs.docker-build.outputs.tag }}
+      APP_VERSION: ${{ needs.docker-build.outputs.version }}
+    steps:
+      - name: Marcar inicio del deploy
+        run: echo "DEPLOY_INICIO=$(date +%s)" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: imagen-docker
+          path: ${{ runner.temp }}
+
+      - name: Cargar la imagen ya probada y escaneada
+        run: docker load -i "${{ runner.temp }}/imagen.tar"
+
+      - name: Credenciales AWS (AWS Academy)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Login a Amazon ECR
+        id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Publicar imagen en ECR (misma imagen, mismo SHA)
+        run: |
+          set -euo pipefail
+          aws ecr describe-repositories --repository-names "$ECR_REPOSITORY" >/dev/null 2>&1 \
+            || aws ecr create-repository --repository-name "$ECR_REPOSITORY" \
+                 --image-scanning-configuration scanOnPush=true >/dev/null
+          REG="${{ steps.ecr.outputs.registry }}/$ECR_REPOSITORY"
+          for T in "$IMAGE_TAG" "$APP_VERSION"; do
+            docker tag "${{ env.IMAGE_NAME }}:$IMAGE_TAG" "$REG:$T"
+            docker push "$REG:$T"
+          done
+          echo "IMAGE=$REG:$IMAGE_TAG" >> "$GITHUB_ENV"
+
+      - uses: azure/setup-kubectl@v4
+
+      - name: Conectar kubectl al cluster EKS
+        run: |
+          aws eks update-kubeconfig --region "$AWS_REGION" --name "${{ vars.EKS_CLUSTER_NAME }}"
+          kubectl get nodes
+
+      - name: Asegurar metrics-server (lo necesita el HPA)
+        run: |
+          kubectl -n kube-system get deployment metrics-server >/dev/null 2>&1 \
+            || kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/download/v0.8.1/components.yaml
+
+      - name: Desplegar observabilidad (Prometheus, Pushgateway, Grafana)
+        env:
+          GRAFANA_ADMIN_PASSWORD: ${{ secrets.GRAFANA_ADMIN_PASSWORD }}
+        run: |
+          set -euo pipefail
+          [ -n "$GRAFANA_ADMIN_PASSWORD" ] || { echo "::error::Falta el secret GRAFANA_ADMIN_PASSWORD"; exit 1; }
+          kubectl apply -f monitoring/namespace.yaml
+          kubectl -n monitoring create secret generic grafana-admin \
+            --from-literal=admin-password="$GRAFANA_ADMIN_PASSWORD" \
+            --dry-run=client -o yaml | kubectl apply -f -
+          kubectl apply -k monitoring/
+          for d in prometheus pushgateway grafana; do
+            kubectl -n monitoring rollout status deployment/$d --timeout=180s
+          done
+
+      - name: Desplegar usuarios-svc
+        run: |
+          set -euo pipefail
+          GIT_SHA="${{ github.sha }}" bash k8s/render.sh
+          kubectl apply -f k8s/output/namespace.yaml
+          kubectl apply -f k8s/output/
+
+      - name: Esperar rollout (rollback automático si falla)
+        run: |
+          if ! kubectl -n "$K8S_NAMESPACE" rollout status deployment/usuarios-svc --timeout=300s; then
+            echo "::error::El rollout falló: se vuelve a la versión anterior"
+            kubectl -n "$K8S_NAMESPACE" describe deployment usuarios-svc || true
+            kubectl -n "$K8S_NAMESPACE" logs -l app=usuarios-svc --tail=100 || true
+            kubectl -n "$K8S_NAMESPACE" rollout undo deployment/usuarios-svc || true
+            exit 1
+          fi
+
+      - name: Verificación post-deploy (health + versión)
+        run: |
+          set -euo pipefail
+          kubectl -n "$K8S_NAMESPACE" port-forward svc/usuarios-svc 18080:8080 >/dev/null 2>&1 &
+          PF=$!
+          trap 'kill $PF' EXIT
+          sleep 5
+          curl --fail --silent --show-error http://localhost:18080/actuator/health; echo
+          INFO=$(curl --fail --silent http://localhost:18080/actuator/info)
+          echo "$INFO"
+          echo "$INFO" | grep -q "${{ github.sha }}" || { echo "::error::El commit desplegado no coincide"; exit 1; }
+          METRICAS=$(curl --fail --silent http://localhost:18080/actuator/prometheus)
+          echo "$METRICAS" | grep -c http_server_requests_seconds_count
+
+      - name: Calcular duración del deploy
+        id: fin
+        run: echo "duracion=$(( $(date +%s) - DEPLOY_INICIO ))" >> "$GITHUB_OUTPUT"
+
+      - name: Resumen del deploy
+        if: always()
+        run: |
+          {
+            echo "### Deploy EKS $APP_VERSION"
+            echo "| Campo | Valor |"
+            echo "|---|---|"
+            echo "| Cluster | \`${{ vars.EKS_CLUSTER_NAME }}\` |"
+            echo "| Imagen | \`${IMAGE:-n/a}\` |"
+            echo "| Commit | \`${{ github.sha }}\` |"
+            echo "| Duración | ${{ steps.fin.outputs.duracion || 'n/a' }} s |"
+            echo "| Resultado | ${{ job.status }} |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          kubectl -n "$K8S_NAMESPACE" get deploy,pods,svc,hpa -o wide || true
+          kubectl -n monitoring get deploy,pods,svc || true
+
+  # ---------------------------------------------------------------------------
+  # EP3 · IE3 — Métricas del pipeline → Pushgateway → Prometheus → Grafana
+  #   Corre siempre en main (también si un gate frenó el deploy) y publica:
+  #   cobertura JaCoCo, duración del deploy, versión desplegada y resultado.
+  # ---------------------------------------------------------------------------
+  metricas:
+    name: "EP3 · Métricas del pipeline"
+    needs: [build-test, docker-build, deploy-eks]
+    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Credenciales AWS (AWS Academy)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - uses: azure/setup-kubectl@v4
+
+      - name: Publicar métricas en el Pushgateway
+        env:
+          COBERTURA: ${{ needs.build-test.outputs.cobertura }}
+          DURACION: ${{ needs.deploy-eks.outputs.duracion }}
+          VERSION: ${{ needs.docker-build.outputs.version }}
+          EXITO: ${{ needs.deploy-eks.result == 'success' && '1' || '0' }}
+        run: |
+          set -euo pipefail
+          aws eks update-kubeconfig --region "$AWS_REGION" --name "${{ vars.EKS_CLUSTER_NAME }}"
+          if ! kubectl -n monitoring get svc pushgateway >/dev/null 2>&1; then
+            echo "::warning::Pushgateway aún no está desplegado; no se publican métricas."
+            exit 0
+          fi
+          kubectl -n monitoring port-forward svc/pushgateway 9091:9091 >/dev/null 2>&1 &
+          PF=$!
+          trap 'kill $PF' EXIT
+          sleep 5
+
+          {
+            echo "# TYPE ci_pipeline_exito gauge"
+            echo "ci_pipeline_exito $EXITO"
+            echo "# TYPE ci_pipeline_timestamp_seconds gauge"
+            echo "ci_pipeline_timestamp_seconds $(date +%s)"
+            if [ -n "$COBERTURA" ]; then
+              echo "# TYPE ci_cobertura_lineas_porcentaje gauge"
+              echo "ci_cobertura_lineas_porcentaje $COBERTURA"
+            fi
+            if [ -n "$DURACION" ]; then
+              echo "# TYPE ci_deploy_duracion_segundos gauge"
+              echo "ci_deploy_duracion_segundos $DURACION"
+              echo "# TYPE ci_deploy_info gauge"
+              echo "ci_deploy_info{version=\"${VERSION:-n/a}\",commit=\"${GITHUB_SHA::7}\"} 1"
+            fi
+          } > metricas.txt
+          cat metricas.txt
+
+          # POST: reemplaza solo las métricas enviadas y conserva las demás del grupo
+          # (si este pipeline no desplegó, el dashboard sigue mostrando el último deploy).
+          curl --fail --silent --show-error --data-binary @metricas.txt \
+            "http://localhost:9091/metrics/job/pipeline/repo/usuarios-svc"
+
+          {
+            echo "### Métricas enviadas al Pushgateway"
+            echo '```'
+            cat metricas.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  publicar-dockerhub:
+    name: "Publicar en Docker Hub"
+    needs: [docker-build, security]
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop')
+    runs-on: ubuntu-latest
+    env:
+      IMAGE_TAG: ${{ needs.docker-build.outputs.tag }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: imagen-docker
+          path: ${{ runner.temp }}
+      - run: docker load -i "${{ runner.temp }}/imagen.tar"
+      - name: Publicar
+        env:
+          DH_USER: ${{ secrets.DOCKERHUB_USERNAME }}
+          DH_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          echo "$DH_TOKEN" | docker login -u "$DH_USER" --password-stdin
+          RAMA="${GITHUB_REF_NAME//\//-}"
+          for T in "$IMAGE_TAG" "$RAMA"; do
+            docker tag "usuarios-svc:$IMAGE_TAG" "$DH_USER/usuarios-svc:$T"
+            docker push "$DH_USER/usuarios-svc:$T"
+          done

@@ -18,3 +18,24 @@ k8s/output/
 
 # Reportes locales de la auditoría
 audit/reportes/
+
+# Eclipse / NetBeans / STS
+.classpath
+.project
+.settings/
+.factorypath
+.apt_generated/
+nbproject/
+.springBeans
+
+# Artefactos y logs locales
+*.class
+*.log
+*.jar
+*.war
+hs_err_pid*
+app.log
+jmeter.tgz
+apache-jmeter-*/
+dependency-reduced-pom.xml
+audit/reportes/

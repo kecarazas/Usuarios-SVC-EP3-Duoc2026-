@@ -1,0 +1,22 @@
+# Perfil "prod": PostgreSQL gestionado (RDS u otro). Todo viene de variables de entorno;
+# DB_URL, DB_USERNAME y DB_PASSWORD son obligatorias (sin valores por defecto a propósito).
+# El esquema debe existir: Hibernate solo lo valida, no lo crea.
+spring:
+  config:
+    activate:
+      on-profile: prod
+  datasource:
+    url: ${DB_URL}
+    driver-class-name: org.postgresql.Driver
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    show-sql: false
+  h2:
+    console:
+      enabled: false
+
+cors:
+  allowed-origins: ${CORS_ORIGINS:http://localhost:3000}
